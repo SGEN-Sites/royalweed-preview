@@ -95,10 +95,30 @@
   /* ---------- reveals: words, photos, maps (content is never hidden without JS) */
   // word order (--w) is written into the markup at build time, so headlines animate before this script runs
   const RV = '[data-r], .kin, .ph, .rmap, .compass, .season';
+  // a reveal waits until the photos inside it are loaded and decoded (at most 700 ms), so a frame never unfurls empty and
+  // then pops its picture in a moment later
+  const pending = (el) => (el.tagName === 'IMG' ? [el] : $$('img', el)).filter((im) => !im.complete || !im.naturalWidth);
+  const ready = (el) => {
+    const ims = pending(el); if (!ims.length) return null;
+    return Promise.race([
+      Promise.all(ims.map((im) => { if (im.loading === 'lazy') im.loading = 'eager'; return im.decode ? im.decode().catch(() => {}) : new Promise((r) => { im.addEventListener('load', r, { once: true }); im.addEventListener('error', r, { once: true }); }); })),
+      new Promise((r) => setTimeout(r, 700)),
+    ]);
+  };
+  const reveal = (el, now) => { const w = now ? null : ready(el); if (w) w.then(() => el.classList.add('is-in')); else el.classList.add('is-in'); };
   if ('IntersectionObserver' in W) {
-    const io = new IntersectionObserver((ents) => ents.forEach((e) => { if (e.isIntersecting || e.boundingClientRect.bottom < 0) { e.target.classList.add('is-in'); io.unobserve(e.target); } }), { rootMargin: '0px 0px -6% 0px', threshold: 0.05 });
+    const io = new IntersectionObserver((ents) => ents.forEach((e) => { if (e.isIntersecting || e.boundingClientRect.bottom < 0) { reveal(e.target, !e.isIntersecting); io.unobserve(e.target); } }), { rootMargin: '0px 0px -6% 0px', threshold: 0.05 });
     $$(RV).forEach((el) => io.observe(el));
+    // photos start loading about one and a half screens before they are reached (the browser's own lazy distance is shorter than a
+    // quick scroll); started after the page has loaded so the first screen keeps the bandwidth
+    const warmUp = () => {
+      const warm = new IntersectionObserver((ents) => ents.forEach((e) => { if (!e.isIntersecting) return; warm.unobserve(e.target); if (e.target.loading === 'lazy') e.target.loading = 'eager'; }), { rootMargin: '40% 0px 150% 0px' });
+      $$('img[loading=lazy]').forEach((im) => warm.observe(im));
+    };
+    if (d.readyState === 'complete') setTimeout(warmUp, 300); else W.addEventListener('load', () => setTimeout(warmUp, 300), { once: true });
   } else $$(RV).forEach((el) => el.classList.add('is-in'));
+  // the unfurl (and the footer tagline write-on) runs on its own layer and lets the layer go when it ends
+  d.addEventListener('animationend', (e) => { if ((e.animationName === 'unfurl' || e.animationName === 'ftrWrite') && e.target.classList) e.target.classList.add('unf-done'); });
 
   /* ---------- pointer depth: card tilt and the floating griffin */
   if (FINE && !reduce) {
@@ -120,12 +140,13 @@
     ticking = false;
     const vh = W.innerHeight;
     if (!reduce && W.innerWidth >= 768) {
-      for (const el of pxEls) {
-        const host = el.parentElement || el; const r = host.getBoundingClientRect();
-        if (r.bottom < -300 || r.top > vh + 300) continue;
+      // read every position first, then write: alternating reads and writes forced a style and layout pass per element
+      const rs = pxEls.map((el) => (el.parentElement || el).getBoundingClientRect());
+      pxEls.forEach((el, i) => {
+        const r = rs[i]; if (r.bottom < -300 || r.top > vh + 300) return;
         const c = r.top + r.height / 2 - vh / 2;
         el.style.setProperty('--py', `${(-c * parseFloat(el.dataset.px || '0')).toFixed(1)}px`);
-      }
+      });
     }
     if (prog) { const r = ed.getBoundingClientRect(); const p = Math.min(1, Math.max(0, -r.top / Math.max(1, r.height - vh))); prog.style.setProperty('--p', p.toFixed(4)); }
   }
@@ -160,6 +181,9 @@
   const vio = 'IntersectionObserver' in W ? new IntersectionObserver((ents) => ents.forEach((e) => { vis.set(e.target, e.isIntersecting); e.target.classList.toggle('is-off', !e.isIntersecting); }), { rootMargin: '120px 0px' }) : null;
   RW.watch = (el) => { if (vio) vio.observe(el); else vis.set(el, true); };
   RW.visible = (el) => vis.get(el) !== false;
+  // every page section is watched too: a section that is off-screen pauses its looping animations (99-late.css), which
+  // otherwise keep the compositor and main thread busy with work nobody can see
+  $$('main > *, .ftr').forEach((el) => RW.watch(el));
 
   /* ---------- RW.loop(el, ms, fn): auto-advance that pauses on hover, keyboard focus inside, off-screen,
      hidden tab, still mode, reduced motion and el.dataset.paused === 'true'. Returns { stop, start, paused } */
@@ -229,11 +253,14 @@
     let tk = false;
     const f = () => {
       tk = false; const vh = W.innerHeight;
-      for (const el of scrubs) {
-        const r = el.getBoundingClientRect(); if (r.bottom < -80 || r.top > vh + 80) continue;
+      // all reads, then all writes (one layout pass per frame instead of one per element); unchanged values are not rewritten
+      const rs = scrubs.map((el) => el.getBoundingClientRect());
+      scrubs.forEach((el, i) => {
+        const r = rs[i]; if (r.bottom < -80 || r.top > vh + 80) return;
         const p = el.dataset.scrub === 'exit' ? -r.top / Math.max(1, r.height) : (vh - r.top) / (vh + r.height);
-        el.style.setProperty('--p', Math.min(1, Math.max(0, p)).toFixed(4));
-      }
+        const v = Math.min(1, Math.max(0, p)).toFixed(3);
+        if (el._p !== v) { el._p = v; el.style.setProperty('--p', v); }
+      });
     };
     const on = () => { if (!tk) { tk = true; requestAnimationFrame(f); } };
     W.addEventListener('scroll', on, { passive: true }); W.addEventListener('resize', on); f();
@@ -479,15 +506,18 @@
     if (e.key === 'Escape') { const open = navIts.find((li) => li.classList.contains('is-open')); megaClose(); if (open) { const tg = $('.nav__tg', open); if (tg) tg.focus(); } }
   });
 
-  /* ---------- footer stage: warm its photo early, unfurl it when the footer arrives. The observer watches the
-     unclipped footer, because a target clipped to zero area never reports an intersection in Chromium. */
-  const ftrEl = $('.ftr'), stage = $('.ftr__stage');
+  /* ---------- footer stage: warm its photo early, play the tagline entrance once most of the tagline is on screen (or
+     the visitor has already scrolled past it), so the write-on happens in view. RW.watch marks the stage .is-off while it
+     is off-screen, which pauses the sparkle twinkle. */
+  const ftrEl = $('.ftr'), stage = $('.ftr__stage'), ftag = $('.ftr__tag');
   if (ftrEl && stage) {
+    if (RW.watch) RW.watch(stage);
     if (!('IntersectionObserver' in W)) { warm(stage); stage.classList.add('is-in'); }
     else {
       const wo = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) { warm(stage); wo.disconnect(); } }, { rootMargin: '0px 0px 900px 0px' });
-      const so = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting || e.boundingClientRect.bottom < 0)) { warm(stage); stage.classList.add('is-in'); so.disconnect(); } }, { rootMargin: '0px 0px -12% 0px' });
-      wo.observe(ftrEl); so.observe(ftrEl);
+      const seen = (e) => e.intersectionRatio >= 0.6 || (e.isIntersecting && e.intersectionRect.height >= W.innerHeight * 0.5) || e.boundingClientRect.bottom < 0;
+      const so = new IntersectionObserver((es) => { if (es.some(seen)) { warm(stage); stage.classList.add('is-in'); so.disconnect(); } }, { threshold: [0, 0.3, 0.6, 1] });
+      wo.observe(ftrEl); so.observe(ftag || ftrEl);
     }
   }
 
@@ -521,7 +551,7 @@
 (() => {
   'use strict';
   const RW = window.RW; if (!RW) return;
-  const { d, $, $$, FINE } = RW;
+  const { d, W, $, $$, FINE } = RW;
 
   /* ---------- home carousel: the slide messages live in [data-carousel]; the full-bleed photos ([data-hbg]) follow them.
      Auto-advance is driven by the progress bar's animation (heroprog), so it pauses with it: hover, keyboard or mouse
@@ -532,7 +562,35 @@
     const slides = $$('[data-slide]', car), dots = $$('[data-go]', car), playB = $('[data-play]', car);
     const bgWrap = hero && $('.hero__bgs', hero), bgs = bgWrap ? $$('[data-hbg]', bgWrap) : [];
     const n = slides.length, DUR = 7000;
-    // slides 2 to 6 arrive without a source (hero.mjs): load them all after the page has loaded, and any one just before it shows
+    /* phones: the photo runs from the top of the hero down to the buttons, and an open window between the headline and the
+       buttons shows each photo's focal point. Measure the window, then shift every photo (--tym) so its focal row (--fy) sits
+       in the middle of it at the phone zoom (--zm). A portrait box covers a landscape photo by height, so the photo is as
+       tall as the box and its focal row starts at fy * H; the shift is clamped so the photo never leaves a gap above the
+       window. Desktop placement is pure CSS (20-hero.css). */
+    const PHONE = W.matchMedia('(max-width: 900px)');
+    const sc = $('.hero__script', hero), sub = $('.hero__sub', hero), acts = $('.hero__acts', hero);
+    const offY = (el) => { let y = 0; while (el && el !== hero) { y += el.offsetTop; el = el.offsetParent; } return y; };
+    function place() {
+      if (!hero || !bgWrap || !sc || !sub || !acts) return;
+      const imgs = $$('img', bgWrap);
+      if (!PHONE.matches) { ['--wt', '--wb', '--ph'].forEach((p) => hero.style.removeProperty(p)); imgs.forEach((im) => im.style.removeProperty('--tym')); return; }
+      const wt = offY(sc) + sc.offsetHeight, wb = offY(sub), ph = offY(acts) + acts.offsetHeight + 30;
+      hero.style.setProperty('--wt', wt + 'px'); hero.style.setProperty('--wb', wb + 'px'); hero.style.setProperty('--ph', ph + 'px');
+      const H = bgWrap.offsetHeight, yb = (wt + wb) / 2 - bgWrap.offsetTop, oy = 0.45;
+      imgs.forEach((im) => {
+        const cs = getComputedStyle(im), fy = (parseFloat(cs.getPropertyValue('--fy')) || 50) / 100, z = parseFloat(cs.getPropertyValue('--zm')) || 1.1;
+        const ty = yb - oy * H - (fy - oy) * H * z;
+        const max = oy * H * (z - 1), min = (1 - oy) * H * (1 - z) - 0.22 * H;
+        im.style.setProperty('--tym', Math.max(min, Math.min(max, ty)).toFixed(1) + 'px');
+      });
+    }
+    let placeRaf = 0;
+    const placeSoon = () => { if (!placeRaf) placeRaf = requestAnimationFrame(() => { placeRaf = 0; place(); }); };
+    place();
+    if ('ResizeObserver' in W) new ResizeObserver(placeSoon).observe($('.hero__in', hero) || hero);
+    W.addEventListener('resize', placeSoon);
+    if (d.fonts && d.fonts.ready) d.fonts.ready.then(placeSoon);
+    // slides 2 and 3 arrive without a source (hero.mjs): load them all after the page has loaded, and any one just before it shows
     const hyd = (el) => { const im = el && el.querySelector('img[data-src]'); if (!im) return; if (im.dataset.srcset) im.srcset = im.dataset.srcset; im.src = im.dataset.src; im.removeAttribute('data-srcset'); im.removeAttribute('data-src'); };
     const hydAll = () => setTimeout(() => bgs.forEach(hyd), 300);
     if (d.readyState === 'complete') hydAll(); else window.addEventListener('load', hydAll, { once: true });
@@ -627,7 +685,8 @@
     if (RW.loop) RW.loop(acc, 4200, () => { if (DESK.matches) set(cur + 1); });
   });
 
-  /* ---------- rails: arrows, progress bar, mouse drag (scroll-snap does the rest; touch swipes natively) */
+  /* ---------- rails (category accordion on narrow screens, storefront specials rows): arrows, progress bar, mouse drag
+     (scroll-snap does the rest; touch swipes natively). The product grids (best sellers, storefront products) never scroll. */
   $$('[data-rail]').forEach((tr) => {
     const id = tr.id;
     const btns = id ? $$(`[data-rail-btn][aria-controls="${id}"]`) : [];
