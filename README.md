@@ -32,7 +32,7 @@ A redesign preview for Royal Weed Cannabis, the family-owned (majority women-own
 
 - **Kept from the current site:** all of its text, at the same addresses. Obvious errors are corrected; for example, "Paw Paw, MA" now reads MI.
 - **New pages:** About, Rewards, FAQ, the Learn guides, the blog and eight delivery-area pages. They use facts from the store's website and its public business listings.
-- **Images:** photos are the store's own. The graphics are Royal Weed's official "You deserve the royal treatment" artwork, together with effects drawn in code. The preview uses no AI-generated images.
+- **Images:** photos of the store, its counter and its team are the store's own. The graphics are Royal Weed's official "You deserve the royal treatment" artwork, together with effects drawn in code. Landscapes, scenes and category still lifes (18 images) are AI-generated placeholders for custom photography. They are atmosphere and category images: none is presented as a photo of the store, its staff or a specific product, and storefront cards without a product photo are labelled "Representative photo".
 - **Not in the preview yet:** the Ecom Pro storefront itself and its product sitemap, and site analytics.
 
 ## Technology
