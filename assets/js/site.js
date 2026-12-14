@@ -76,12 +76,13 @@
   /* ---------- age gate (21+) */
   const age = $('#age');
   if (age && !H.classList.contains('age-ok')) {
-    age.hidden = false; H.classList.add('lock');
+    // the stylesheet shows the gate from the first paint (html.js); a script that arrives after the no-script fallback brings it back
+    if (!H.classList.contains('js')) H.classList.add('age-on');
     setTimeout(() => { const y = $('[data-age-yes]', age); if (y) y.focus(); }, 80);
     age.addEventListener('keydown', (e) => trap($('.age__card', age), e));
   }
   const ageYes = $('[data-age-yes]'), ageNo = $('[data-age-no]');
-  if (ageYes) ageYes.addEventListener('click', () => { try { localStorage.setItem('rw_age', '1'); } catch (e) { /* ignore */ } H.classList.add('age-ok'); age.hidden = true; H.classList.remove('lock'); const m = $('#main'); if (m) m.focus({ preventScroll: true }); });
+  if (ageYes) ageYes.addEventListener('click', () => { try { localStorage.setItem('rw_age', '1'); } catch (e) { /* ignore */ } H.classList.add('age-ok'); age.hidden = true; const m = $('#main'); if (m) m.focus({ preventScroll: true }); });
   if (ageNo) ageNo.addEventListener('click', () => { const m = $('[data-age-msg]'); if (m) { m.hidden = false; } });
 
   /* ---------- ticker pause */
@@ -383,7 +384,7 @@
     const track = $('[data-drift]', reel); const st = { reel, touched: false };
     let down = false, sx = 0, sl = 0, moved = false;
     const setW = () => { if (track) reel.style.setProperty('--trackw', track.scrollWidth + 'px'); };
-    setW(); W.addEventListener('resize', setW); W.addEventListener('load', setW);
+    requestAnimationFrame(setW); W.addEventListener('resize', setW); W.addEventListener('load', setW);
     reel.addEventListener('pointerdown', (e) => { st.touched = true; if (e.pointerType !== 'mouse') return; e.preventDefault(); down = true; moved = false; sx = e.clientX; sl = reel.scrollLeft; reel.classList.add('is-drag'); });
     W.addEventListener('pointermove', (e) => { if (!down) return; const dx = e.clientX - sx; if (Math.abs(dx) > 4) moved = true; reel.scrollLeft = sl - dx; });
     W.addEventListener('pointerup', () => { if (!down) return; down = false; reel.classList.remove('is-drag'); });
@@ -431,7 +432,7 @@
   }));
 
   /* ---------- reveals: words, photos, maps (content is never hidden without JS) */
-  $$('.kin').forEach((k) => $$('.kw', k).forEach((w, i) => w.style.setProperty('--w', String(i))));
+  // word order (--w) is written into the markup at build time, so headlines animate before this script runs
   const RV = '[data-r], .kin, .ph, .rmap, .compass, .season';
   if ('IntersectionObserver' in W) {
     const io = new IntersectionObserver((ents) => ents.forEach((e) => { if (e.isIntersecting || e.boundingClientRect.bottom < 0) { e.target.classList.add('is-in'); io.unobserve(e.target); } }), { rootMargin: '0px 0px -6% 0px', threshold: 0.05 });
@@ -494,5 +495,5 @@
   W.addEventListener('scroll', onScroll, { passive: true });
   W.addEventListener('resize', onScroll);
   d.addEventListener('focusin', (e) => { if (e.target.closest && e.target.closest('.top')) setTuck(false); });
-  frame();
+  requestAnimationFrame(frame);
 })();
