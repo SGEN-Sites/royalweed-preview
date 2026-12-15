@@ -640,16 +640,6 @@
     sync(); setPaused(paused);
   }
 
-  /* ---------- hero facts: on desktop the labels show on hover and keyboard focus (CSS); a tap or click keeps one open
-     until another is chosen, Escape is pressed or the visitor taps elsewhere */
-  const facts = $$('[data-fact]');
-  if (facts.length) {
-    const close = (keep) => facts.forEach((b) => { if (b !== keep) b.classList.remove('is-open'); });
-    facts.forEach((b) => b.addEventListener('click', () => { close(b); b.classList.toggle('is-open'); }));
-    d.addEventListener('click', (e) => { if (!e.target.closest('[data-fact]')) close(); });
-    d.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
-  }
-
   /* ---------- pointer depth: [data-depth] heroes get --mx/--my (-0.5..0.5); layers move at different rates in CSS */
   if (FINE && !RW.reduce) {
     $$('[data-depth]').forEach((el) => {
