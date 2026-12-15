@@ -95,19 +95,19 @@
   /* ---------- reveals: words, photos, maps (content is never hidden without JS) */
   // word order (--w) is written into the markup at build time, so headlines animate before this script runs
   const RV = '[data-r], .kin, .ph, .rmap, .compass, .season';
-  // a reveal waits until the photos inside it are loaded and decoded (at most 700 ms), so a frame never unfurls empty and
+  // a reveal waits until the photos inside it are loaded and decoded (at most 300 ms; photos are preloaded well ahead, so this is a safety net), so a frame never unfurls empty and
   // then pops its picture in a moment later
   const pending = (el) => (el.tagName === 'IMG' ? [el] : $$('img', el)).filter((im) => !im.complete || !im.naturalWidth);
   const ready = (el) => {
     const ims = pending(el); if (!ims.length) return null;
     return Promise.race([
       Promise.all(ims.map((im) => { if (im.loading === 'lazy') im.loading = 'eager'; return im.decode ? im.decode().catch(() => {}) : new Promise((r) => { im.addEventListener('load', r, { once: true }); im.addEventListener('error', r, { once: true }); }); })),
-      new Promise((r) => setTimeout(r, 700)),
+      new Promise((r) => setTimeout(r, 300)),
     ]);
   };
   const reveal = (el, now) => { const w = now ? null : ready(el); if (w) w.then(() => el.classList.add('is-in')); else el.classList.add('is-in'); };
   if ('IntersectionObserver' in W) {
-    const io = new IntersectionObserver((ents) => ents.forEach((e) => { if (e.isIntersecting || e.boundingClientRect.bottom < 0) { reveal(e.target, !e.isIntersecting); io.unobserve(e.target); } }), { rootMargin: '0px 0px -6% 0px', threshold: 0.05 });
+    const io = new IntersectionObserver((ents) => ents.forEach((e) => { if (e.isIntersecting || e.boundingClientRect.bottom < 0) { reveal(e.target, !e.isIntersecting); io.unobserve(e.target); } }), { rootMargin: '0px 0px 5% 0px', threshold: 0 });
     $$(RV).forEach((el) => io.observe(el));
     // photos start loading about one and a half screens before they are reached (the browser's own lazy distance is shorter than a
     // quick scroll); started after the page has loaded so the first screen keeps the bandwidth
@@ -115,7 +115,7 @@
       const warm = new IntersectionObserver((ents) => ents.forEach((e) => { if (!e.isIntersecting) return; warm.unobserve(e.target); if (e.target.loading === 'lazy') e.target.loading = 'eager'; }), { rootMargin: '40% 0px 150% 0px' });
       $$('img[loading=lazy]').forEach((im) => warm.observe(im));
     };
-    if (d.readyState === 'complete') setTimeout(warmUp, 300); else W.addEventListener('load', () => setTimeout(warmUp, 300), { once: true });
+    if (d.readyState === 'complete') warmUp(); else W.addEventListener('load', warmUp, { once: true });
   } else $$(RV).forEach((el) => el.classList.add('is-in'));
   // the unfurl (and the footer tagline write-on) runs on its own layer and lets the layer go when it ends
   d.addEventListener('animationend', (e) => { if ((e.animationName === 'unfurl' || e.animationName === 'ftrWrite') && e.target.classList) e.target.classList.add('unf-done'); });
@@ -506,17 +506,16 @@
     if (e.key === 'Escape') { const open = navIts.find((li) => li.classList.contains('is-open')); megaClose(); if (open) { const tg = $('.nav__tg', open); if (tg) tg.focus(); } }
   });
 
-  /* ---------- footer stage: warm its photo early, play the tagline entrance once most of the tagline is on screen (or
-     the visitor has already scrolled past it), so the write-on happens in view. RW.watch marks the stage .is-off while it
-     is off-screen, which pauses the sparkle twinkle. */
+  /* ---------- footer stage: warm its photo early, play the tagline's one quick entrance as soon as a good part of the
+     tagline is on screen (or the visitor has already scrolled past it), so it reads as arriving, not as lagging behind.
+     Nothing in the stage loops any more, so it needs no off-screen watch of its own (05-fx.js still watches .ftr). */
   const ftrEl = $('.ftr'), stage = $('.ftr__stage'), ftag = $('.ftr__tag');
   if (ftrEl && stage) {
-    if (RW.watch) RW.watch(stage);
     if (!('IntersectionObserver' in W)) { warm(stage); stage.classList.add('is-in'); }
     else {
       const wo = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) { warm(stage); wo.disconnect(); } }, { rootMargin: '0px 0px 900px 0px' });
-      const seen = (e) => e.intersectionRatio >= 0.6 || (e.isIntersecting && e.intersectionRect.height >= W.innerHeight * 0.5) || e.boundingClientRect.bottom < 0;
-      const so = new IntersectionObserver((es) => { if (es.some(seen)) { warm(stage); stage.classList.add('is-in'); so.disconnect(); } }, { threshold: [0, 0.3, 0.6, 1] });
+      const seen = (e) => e.intersectionRatio >= 0.35 || (e.isIntersecting && e.intersectionRect.height >= W.innerHeight * 0.35) || e.boundingClientRect.bottom < 0;
+      const so = new IntersectionObserver((es) => { if (es.some(seen)) { warm(stage); stage.classList.add('is-in'); so.disconnect(); } }, { threshold: [0, 0.35, 0.6, 1] });
       wo.observe(ftrEl); so.observe(ftag || ftrEl);
     }
   }
@@ -568,13 +567,14 @@
        tall as the box and its focal row starts at fy * H; the shift is clamped so the photo never leaves a gap above the
        window. Desktop placement is pure CSS (20-hero.css). */
     const PHONE = W.matchMedia('(max-width: 900px)');
-    const sc = $('.hero__script', hero), sub = $('.hero__sub', hero), acts = $('.hero__acts', hero);
+    const sc = $('.hero__script', hero), h1 = $('.hero__h1', hero), sub = $('.hero__sub', hero), acts = $('.hero__acts', hero);
     const offY = (el) => { let y = 0; while (el && el !== hero) { y += el.offsetTop; el = el.offsetParent; } return y; };
     function place() {
       if (!hero || !bgWrap || !sc || !sub || !acts) return;
       const imgs = $$('img', bgWrap);
       if (!PHONE.matches) { ['--wt', '--wb', '--ph'].forEach((p) => hero.style.removeProperty(p)); imgs.forEach((im) => im.style.removeProperty('--tym')); return; }
-      const wt = offY(sc) + sc.offsetHeight, wb = offY(sub), ph = offY(acts) + acts.offsetHeight + 30;
+      // the script signature hangs under the title, inside the H1 block: the window opens below whichever ends lower
+      const wt = Math.max(offY(sc) + sc.offsetHeight, h1 ? offY(h1) + h1.offsetHeight : 0), wb = offY(sub), ph = offY(acts) + acts.offsetHeight + 30;
       hero.style.setProperty('--wt', wt + 'px'); hero.style.setProperty('--wb', wb + 'px'); hero.style.setProperty('--ph', ph + 'px');
       const H = bgWrap.offsetHeight, yb = (wt + wb) / 2 - bgWrap.offsetTop, oy = 0.45;
       imgs.forEach((im) => {
@@ -638,6 +638,16 @@
     zone.addEventListener('pointercancel', () => { sx = null; });
     zone.addEventListener('click', (e) => { if (swiped) { e.preventDefault(); e.stopPropagation(); swiped = false; } }, true);
     sync(); setPaused(paused);
+  }
+
+  /* ---------- hero facts: on desktop the labels show on hover and keyboard focus (CSS); a tap or click keeps one open
+     until another is chosen, Escape is pressed or the visitor taps elsewhere */
+  const facts = $$('[data-fact]');
+  if (facts.length) {
+    const close = (keep) => facts.forEach((b) => { if (b !== keep) b.classList.remove('is-open'); });
+    facts.forEach((b) => b.addEventListener('click', () => { close(b); b.classList.toggle('is-open'); }));
+    d.addEventListener('click', (e) => { if (!e.target.closest('[data-fact]')) close(); });
+    d.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
   }
 
   /* ---------- pointer depth: [data-depth] heroes get --mx/--my (-0.5..0.5); layers move at different rates in CSS */
@@ -1077,7 +1087,7 @@
 
 /* BRANDS: brand behaviours. Runs after site.js and 05-fx.js; shared helpers come from window.RW.
    - [data-bstage]: pendant spotlight stage (home brand wall): ARIA tabs, arrow keys, auto cycle with a progress bar (RW.loop)
-   - [data-bgrid]: kinetic brand grid: pointer spotlight + one "marquee bulb" lighting up at a time (RW.loop)
+   - [data-bgrid]: the A to Z brand index is plain HTML and CSS (no pointer glow, no random bulbs)
    - [data-bposts]: /brands posters: the pendant light moves from brand to brand (hover/focus picks one; on phones the swiped card)
    - .bhero: pointer depth for the masthead products (fine pointers only)
    Nothing here hides content without JS; reduced motion and still mode stop every loop (RW.loop). */
@@ -1124,21 +1134,7 @@
     loop(stage, STEP, () => { k += STEP; if (k >= DUR) show(cur + 1); else bar(); });
   });
 
-  /* ---------- kinetic brand grid */
-  $$('[data-bgrid]').forEach((grid) => {
-    const items = $$('.bgrid__it', grid); if (!items.length) return;
-    if (FINE && !RW.reduce) {
-      let raf = 0, px = 0, py = 0;
-      const paint = () => { raf = 0; items.forEach((it) => { const a = it.firstElementChild, r = a.getBoundingClientRect(); a.style.setProperty('--mx', `${Math.round(px - r.left - r.width / 2)}px`); a.style.setProperty('--my', `${Math.round(py - r.top - r.height / 2)}px`); }); };
-      grid.addEventListener('pointermove', (e) => { px = e.clientX; py = e.clientY; grid.style.setProperty('--glow', '1'); if (!raf) raf = requestAnimationFrame(paint); });
-      grid.addEventListener('pointerleave', () => grid.style.setProperty('--glow', '0'));
-    }
-    let last = -1;
-    loop(grid, 1400, () => {
-      let i = Math.floor(Math.random() * items.length); if (i === last) i = (i + 1) % items.length;
-      last = i; const it = items[i]; it.classList.add('is-lit'); setTimeout(() => it.classList.remove('is-lit'), 1600);
-    });
-  });
+  /* ---------- brand index ([data-bgrid]): a quiet typographic list, no script needed */
 
   /* ---------- pendant posters (/brands) */
   $$('[data-bposts]').forEach((row) => {
